@@ -634,9 +634,9 @@ class ChromosomesHolder:
 
 
 if __name__ == '__main__':
-    specie = "Gorilla"
+    specie = "Human"
     # path = (f"/Users/nioushasadjadi/Desktop/Research/CGR-Diff/Data/{specie}/"
-    #         "GCA_029281585.3_NHGRI_mGorGor1-v2.1_pri_genomic.fna")
+    #         "chromosomes-ch38/GCF_000001405.40_GRCh38.p14_genomic.fna")
     # ChromosomesHolder(specie).create_chromosomes_files(path)
     genome = ChromosomesHolder(specie)
     genome.find_n_counts()

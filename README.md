@@ -1,4 +1,4 @@
-# CGR-Diff
+# KmeX
 
 This repository contains the code for the CGR-Diff software. To run the software, you can use the following command:
 ```bash

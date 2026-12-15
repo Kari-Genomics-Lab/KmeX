@@ -8,3 +8,6 @@ pillow
 customtkinter
 plotly
 biopython
+scikit-learn
+mplcursors
+pyinstaller

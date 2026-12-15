@@ -9,21 +9,19 @@ from functools import partial
 import random
 
 import customtkinter as ctk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog, messagebox
 import tkinter.filedialog as fd
 
 import numpy as np
-from Bio import Entrez
 from PIL import Image
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, FuncFormatter
-from skimage.metrics import structural_similarity
 from sklearn.manifold import MDS
 from matplotlib.backends._backend_tk import NavigationToolbar2Tk
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from matplotlib import pyplot as plt, colors
+from matplotlib import pyplot as plt
 
 try:
     import mplcursors  # type: ignore
@@ -33,6 +31,7 @@ except Exception:
 from scipy.stats import spearmanr
 from chaos_game_representation import CGR
 from distances.distance_metrics import get_dist
+from Ablations.apply_mutations import apply_signature_mutations
 from sequence_generation.sequence_generation import generate_kmers, generate_dna_sequence
 from representative_selection import ChromosomeRepresentativeSelection
 from compress_dna import FastDNACompressor, compressed_size
@@ -260,6 +259,9 @@ class App(ctk.CTk):
         self.t2_segment_entry = None  # Entry widget for segment size
         self.t2_rc = {}  # reverse complement checkbox dictionary
         self.t2_shuffle = {}  # random sequence checkbox dictionary
+        self.t2_mutate = {}  # apply mutations checkbox dictionary
+        self.t2_n_mutations = {}  # n_mutations StringVar dictionary
+        self.t2_prob_path = {}  # prob.txt path per sequence
 
         self.t2_start_seq_scale = {}
         self.t2_end_seq_scale = {}
@@ -449,12 +451,27 @@ class App(ctk.CTk):
     def _create_top_navbar(self):
         nav = ctk.CTkFrame(self, corner_radius=100, border_color=COLORS["BORDER_COLOR"], border_width=1)
         nav.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
-        nav.grid_columnconfigure(0, weight=1)
-        nav.grid_columnconfigure(1, weight=0)
+        nav.grid_columnconfigure(0, weight=0)
+        nav.grid_columnconfigure(1, weight=1)
+        nav.grid_columnconfigure(2, weight=0)
+
+        # ---- logo ----
+        assets = os.path.join(os.path.dirname(__file__), "assets")
+        logo_h = 40
+
+        light_img = Image.open(os.path.join(assets, "kmex_logo_light.png")).convert("RGBA")
+        dark_img  = Image.open(os.path.join(assets, "kmex_logo_dark.png")).convert("RGBA")
+        logo_w = round(light_img.width * logo_h / light_img.height)
+        light_img = light_img.resize((logo_w * 2, logo_h * 2), Image.Resampling.LANCZOS)
+        dark_img  = dark_img.resize((logo_w * 2, logo_h * 2), Image.Resampling.LANCZOS)
+
+        logo_img = ctk.CTkImage(light_image=light_img, dark_image=dark_img, size=(logo_w, logo_h))
+        logo_label = ctk.CTkLabel(nav, image=logo_img, text="", fg_color="transparent")
+        logo_label.grid(row=0, column=0, padx=(14, 8), pady=6, sticky="w")
 
         # ---- left side: tab buttons ----
         tabs_frame = ctk.CTkFrame(nav, fg_color="transparent")
-        tabs_frame.grid(row=0, column=0, sticky="w", padx=(10, 0), pady=(5, 5))
+        tabs_frame.grid(row=0, column=1, sticky="w", padx=(4, 0), pady=(5, 5))
 
         for i, name in enumerate(self.tab_names):
             btn = ctk.CTkButton(tabs_frame, text=name, command=lambda n=name: self._switch_tab(n), corner_radius=100,
@@ -470,7 +487,7 @@ class App(ctk.CTk):
         self.theme_button = ctk.CTkButton(nav, width=32, height=32, text="☀️", corner_radius=100,
                                           fg_color="#444444", hover_color="#333333",
                                           command=self._toggle_theme)
-        self.theme_button.grid(row=0, column=1, padx=(0, 10), pady=7, sticky="e")
+        self.theme_button.grid(row=0, column=2, padx=(0, 10), pady=7, sticky="e")
 
     def _switch_tab(self, name: str):
         if name == self.active_tab:
@@ -778,6 +795,7 @@ class App(ctk.CTk):
             self._update_t1_stats_table_from_fcgr(top_n=100)
 
     def _build_cgr_comparator(self, parent):
+        # parent.grid_columnconfigure(0, weight=0, minsize=360)  # left panel
         parent.grid_columnconfigure(0, weight=0, minsize=320)  # left panel
         parent.grid_columnconfigure(1, weight=1)  # right panel
         parent.grid_rowconfigure(0, weight=1)
@@ -820,6 +838,7 @@ class App(ctk.CTk):
         # Sequence selection
         t2_seq_combobox = {}  # combobox dictionary for sequence selection
         for i in range(2):
+            # (ctk.CTkLabel(seq_frame, text=f"Seq {i + 1}: ", font=HEADER_FONT_BOLD)
             (ctk.CTkLabel(seq_frame, text=f"Sequence {i + 1}: ", font=HEADER_FONT_BOLD)
              .grid(row=i, column=0, sticky="w", padx=(10, 0), pady=(10, 10 * i)))
 
@@ -876,6 +895,9 @@ class App(ctk.CTk):
         rv_frame.grid(row=3, column=0, padx=(10, 10), pady=10, sticky="nsew")
         rv_frame.grid_columnconfigure(0, weight=1)
         rv_frame.grid_columnconfigure(1, weight=1)
+        # rv_frame.grid_columnconfigure(2, weight=1)
+        # rv_frame.grid_columnconfigure(3, weight=1)
+        # for i in range(6):
         for i in range(4):
             rv_frame.grid_rowconfigure(i, weight=1)
 
@@ -886,6 +908,23 @@ class App(ctk.CTk):
             self.t2_rc[str(i + 1)].grid(row=(i * 2), column=1, padx=(10, 0), pady=(10, 0), sticky="w")
             self.t2_shuffle[str(i + 1)] = ctk.CTkCheckBox(master=rv_frame, text="Shuffle")
             self.t2_shuffle[str(i + 1)].grid(row=(i * 2) + 1, column=1, padx=(10, 0), pady=(10, 10), sticky="w")
+            # key = str(i + 1)
+            # (ctk.CTkLabel(rv_frame, text=f'Seq {i + 1}:', font=HEADER_FONT_BOLD)
+            #  .grid(row=(i * 3), column=0, padx=(10, 0), pady=(10, 0), sticky="w"))
+            # self.t2_rc[key] = ctk.CTkCheckBox(master=rv_frame, text="Reverse Complement")
+            # self.t2_rc[key].grid(row=(i * 3), column=1, columnspan=3, padx=(10, 0), pady=(10, 0), sticky="w")
+            # self.t2_shuffle[key] = ctk.CTkCheckBox(master=rv_frame, text="Shuffle")
+            # self.t2_shuffle[key].grid(row=(i * 3) + 1, column=1, columnspan=3, padx=(10, 0), pady=(4, 0), sticky="w")
+            # self.t2_mutate[key] = ctk.CTkCheckBox(master=rv_frame, text="Mutate")
+            # self.t2_mutate[key].grid(row=(i * 3) + 2, column=1, padx=(10, 0), pady=(4, 10), sticky="w")
+            # self.t2_n_mutations[key] = tkinter.StringVar(value="100")
+            # ctk.CTkEntry(rv_frame, textvariable=self.t2_n_mutations[key], width=100,
+            #              placeholder_text="N").grid(
+            #     row=(i * 3) + 2, column=2, padx=(4, 0), pady=(4, 10), sticky="w")
+            # self.t2_prob_path[key] = ""
+            # ctk.CTkButton(rv_frame, text="profile", width=60,
+            #               command=lambda k=key: self._browse_prob_txt(k)).grid(
+            #     row=(i * 3) + 2, column=3, padx=(4, 10), pady=(4, 10), sticky="w")
 
         # plot button
         plot_button = ctk.CTkButton(config_frame, text="Plot", corner_radius=8, height=35, font=HEADER_FONT,
@@ -894,6 +933,7 @@ class App(ctk.CTk):
 
         # ---------- Design the slider frame ----------
         for i in range(2):
+            # (ctk.CTkLabel(slider_frame, text=f'Seq {i + 1}:', font=HEADER_FONT_BOLD)
             (ctk.CTkLabel(slider_frame, text=f'Sequence {i + 1}:', font=HEADER_FONT_BOLD)
              .grid(row=(i * 2), column=0, padx=(10, 0), pady=(10, 0)))
             (ctk.CTkLabel(slider_frame, text='Start').grid(row=(i * 2), column=1, padx=(5, 0), pady=(10, 0)))
@@ -1005,8 +1045,8 @@ class App(ctk.CTk):
         t3_seq_combobox["2"].grid(row=1, column=1, columnspan=2, sticky="ew", padx=(0, 10), pady=(30, 0))
 
         # Checkbox to use representative
-        t3_use_rep_checkbox = ctk.CTkCheckBox(master=seq_frame, text="Use representative algorithm to\n"
-                                                                     "choose the reference sequence",
+        t3_use_rep_checkbox = ctk.CTkCheckBox(master=seq_frame, text="Use \"representative algorithm\" to\n"
+                                                                     "choose the representative segment",
                                               variable=self.t3_use_rep_algo,
                                               command=self.t3_use_rep_checkbox_event)
         t3_use_rep_checkbox.grid(row=2, column=0, columnspan=2, padx=(10, 0), pady=(10, 0), sticky="w")
@@ -1064,13 +1104,13 @@ class App(ctk.CTk):
         if self.t3_rep_len_label is not None and self.t3_rep_len_label.winfo_exists():
             text = self.t3_rep_len_label.cget("text")
         else:
-            text = "Reference length=0"
+            text = "Representative length=0"
         self.t3_rep_len_label = ctk.CTkLabel(seq_frame, text=text, font=('Cambria', 10),
                                              text_color=COLORS["TEXT_DISABLE_COLOR"], anchor="w")
         self.t3_rep_len_label.grid(row=6, column=0, columnspan=2, sticky="ew", padx=(15, 10), pady=(0, 10))
         self.t3_rep_len_label.grid_propagate(False)
 
-        self.t3_download_btn = ctk.CTkButton(seq_frame, text="Download reference/representative",
+        self.t3_download_btn = ctk.CTkButton(seq_frame, text="Download representative segment",
                                              corner_radius=8, height=35, font=HEADER_FONT, text_color="white",
                                              command=self.t3_download_seq_event, state="disabled",
                                              fg_color=COLORS["DISABLED_BTN_COLOR"])
@@ -1629,7 +1669,7 @@ class App(ctk.CTk):
 
         # Data
         total = int(counts.sum())
-        subtitle = f"Length: {seq_len:,}  |  Valid {k}-mers: {total:,}  |  [Blue: ≥ average frequency, {UNDER_REP}: < average frequency]"
+        subtitle = f"Length: {seq_len:,}  |  {k}-mers: {total:,}  |  [Blue: ≥ average frequency, {UNDER_REP}: < average frequency]"
 
         # Clear and axes
         fig.clf()
@@ -2137,7 +2177,11 @@ class App(ctk.CTk):
             tag = "evenrow" if i % 2 == 0 else "oddrow"
             tree.insert("", "end", values=(km, f"{v:,}"), tags=(tag,))
 
-        sb = ttk.Scrollbar(self.t1_stat_frame, orient="vertical", command=tree.yview)
+        _sb_bg = "#3A3A3A" if _is_dark else "#C0C0C0"
+        _trough = "#242424" if _is_dark else "#EBEBEB"
+        sb = tkinter.Scrollbar(self.t1_stat_frame, orient="vertical", command=tree.yview,
+                               bg=_sb_bg, troughcolor=_trough, activebackground=_sb_bg,
+                               relief="flat", borderwidth=0)
         tree.configure(yscrollcommand=sb.set)
 
         tree.grid(row=1, column=0, sticky="nsew")
@@ -2173,6 +2217,14 @@ class App(ctk.CTk):
     # --------------------------------------------------
     # Helper functions for FCGR Comparison tab
     # --------------------------------------------------
+    def _browse_prob_txt(self, key: str):
+        path = fd.askopenfilename(
+            title=f"Select profile (txt file) for Sequence {key}",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if path:
+            self.t2_prob_path[key] = path
+
     def t2_sequence_selection_event(self, sender, value):
         # Set its sequence and sequence name
         sequence_path = self.uploaded_files[self.file_names.index(value)]
@@ -2381,6 +2433,15 @@ class App(ctk.CTk):
                 seq = list(seq)
                 random.shuffle(seq)
                 seq = ''.join(seq)
+            if key in self.t2_mutate and self.t2_mutate[key].get():
+                prob_path = self.t2_prob_path.get(key, "")
+                if not prob_path:
+                    return messagebox.showerror("Error", f"Please select a profile (txt file) for Sequence {key}.")
+                try:
+                    n_mut = int(self.t2_n_mutations[key].get())
+                except ValueError:
+                    return messagebox.showerror("Error", f"Please enter a valid integer number of mutations for Sequence {key}.")
+                seq, _ = apply_signature_mutations(n_mutations=n_mut, prob_path=prob_path, seq=seq)
             fcgrs_dict[key]["fcgr"] = CGR(seq, self.k_var.get()).get_fcgr()
 
             fcgrs_dict[key]["seq_len"] = len(self.t2_ds[key].seq)
@@ -2490,13 +2551,13 @@ class App(ctk.CTk):
             self.t3_ds['2'].seq_name.set(value)
             # Set the sequence length
             self.t3_seq_len_label.configure(text=f"Sequence length={seq_len:,}")
-            self.t3_rep_len_label.configure(text=f"Reference length={seq_len:,}")
+            self.t3_rep_len_label.configure(text=f"Representative length={seq_len:,}")
             self.t3_use_rep_algo.set(1)
             self.t3_use_rep_checkbox_event()
         elif sender == "2":
             self.t3_ds['2'].seq = sequence
             self.t3_ds['2'].seq_name.set(value)
-            self.t3_rep_len_label.configure(text=f"Reference length={seq_len:,}")
+            self.t3_rep_len_label.configure(text=f"Representative length={seq_len:,}")
             self.t3_use_rep_algo.set(0)
             self.t3_use_rep_checkbox_event()
 
@@ -2548,7 +2609,7 @@ class App(ctk.CTk):
             end_str = self.t3_ds['2'].end_txt.get().strip()
             if start_str == "" or end_str == "":
                 return messagebox.showerror("Error", "Start and end values must be positive integers, "
-                                                     "within reference sequence length.")
+                                                     "within Representative sequence length.")
             # Allow numbers with commas
             start = self._parse_int(start_str)
             end = self._parse_int(end_str)
@@ -2597,7 +2658,7 @@ class App(ctk.CTk):
         if self.t3_use_rep_algo.get() == 0:
             t3_step_length = np.floor(len(self.t3_ds["1"].seq) / seg_size)
             t3_step_length = int(t3_step_length)
-            self._t3_progress_status = "Computing FCGR for the Reference sequence... Hang tight, this may take a while for a long sequence..."
+            self._t3_progress_status = "Computing FCGR for the Representative sequence... Hang tight, this may take a while for a long sequence..."
             self._t3_progress = 0.0
 
             ref_b = self._parse_int(self.t3_ds['2'].start_txt.get().strip())
@@ -2653,7 +2714,7 @@ class App(ctk.CTk):
             ref_len = len(ref_seq)
             n_ref_segments = ref_len // seg_size
 
-            self._t3_progress_status = "Finding the representative of the Reference sequence..."
+            self._t3_progress_status = "Finding the representative..."
             self._t3_progress = 0.0
 
             if algo_type == "RepSeg":
@@ -2662,7 +2723,7 @@ class App(ctk.CTk):
                 exclude_indices = []
                 _compressor = FastDNACompressor()
                 for i in range(n_ref_segments):
-                    self._t3_progress_status = f"Computing FCGR for reference segment {i + 1} of {n_ref_segments}..."
+                    self._t3_progress_status = f"Computing FCGR for Representative segment {i + 1} of {n_ref_segments}..."
                     self._t3_progress = i / (n_ref_segments + 1)
                     seg = ref_seq[i * seg_size:(i + 1) * seg_size]
                     if 'N' in seg.upper():
@@ -2880,9 +2941,9 @@ class App(ctk.CTk):
 
         label_text = (
             f"Choose which sequence to download:\n\n"
-            f"• {'Representative' if use_rep else 'Reference'}: bases {ref_b:,}–{ref_e:,} "
+            f"• {'Representative' if use_rep else 'Representative'}: bases {ref_b:,}–{ref_e:,} "
             f"({ref_e - ref_b:,} bp)\n"
-            f"• Full reference: {len(self.t3_ds['2'].seq):,} bp"
+            f"• Full Representative: {len(self.t3_ds['2'].seq):,} bp"
         )
         ctk.CTkLabel(dialog, text=label_text, anchor="w", justify="left",
                      font=HEADER_FONT).grid(row=0, column=0, columnspan=2, padx=20, pady=(20, 10), sticky="w")
@@ -2893,9 +2954,9 @@ class App(ctk.CTk):
             chosen[0] = which
             dialog.destroy()
 
-        ctk.CTkButton(dialog, text="Representative" if use_rep else "Reference",
+        ctk.CTkButton(dialog, text="Representative" if use_rep else "Representative",
                       command=lambda: _pick("segment")).grid(row=1, column=0, padx=(20, 5), pady=(0, 20), sticky="ew")
-        ctk.CTkButton(dialog, text="Full reference",
+        ctk.CTkButton(dialog, text="Full Representative",
                       command=lambda: _pick("full")).grid(row=1, column=1, padx=(5, 20), pady=(0, 20), sticky="ew")
         dialog.columnconfigure((0, 1), weight=1)
 
@@ -2905,7 +2966,7 @@ class App(ctk.CTk):
 
         if chosen[0] == "segment":
             seq = self.t3_ds['2'].seq[ref_b:ref_e]
-            label = "representative" if use_rep else "reference"
+            label = "representative" if use_rep else "Representative"
             default_name = f"{seq_name}_{label}_{ref_b}_{ref_e}.fna"
             header = f">{seq_name} [{ref_b}:{ref_e}]"
         else:
@@ -2944,8 +3005,8 @@ class App(ctk.CTk):
         fig.patch.set_facecolor(bg)
         ax = fig.add_subplot(111)
         ax.set_facecolor(bg)
-        ax.set_xlabel("Reference k-mer freq.", fontsize=8, color=text_color)
-        ax.set_ylabel("Segment k-mer freq.", fontsize=8, color=text_color)
+        ax.set_xlabel("Representative Segment k-mer freq.", fontsize=8, color=text_color)
+        ax.set_ylabel("Selected Segment k-mer freq.", fontsize=8, color=text_color)
         ax.tick_params(labelsize=7, colors=text_color)
         ax.set_title(f"Spearman ρ = {rho:.3f},  {p_str}", fontsize=9, color=text_color)
         for spine in ax.spines.values():
@@ -3460,7 +3521,7 @@ class App(ctk.CTk):
         legend_elements = [
             Line2D([0], [0], marker='*', color='none',
                    markerfacecolor=ref_color, markeredgecolor=ref_color,
-                   markersize=5, label="Reference"),
+                   markersize=5, label="Representative"),
             Line2D([], [], linestyle='none', label=f"Start:    {_fmt(rb)}"),
             Line2D([], [], linestyle='none', label=f"End:      {_fmt(re)}"),
             Line2D([], [], linestyle='none', label=f"Length: {_fmt(rlen)}"),
@@ -3644,7 +3705,7 @@ class App(ctk.CTk):
             img = Image.fromarray(img_uint8)
             ax.imshow(img, cmap="gray", origin="upper")
             ax.tick_params(left=False, right=False, labelleft=False, labelbottom=False, bottom=False)
-            ax.set_title(f'{round(b / scale, 2)} - {round(e / scale, 2)} {scaling}', color=text_color)
+            ax.set_title(f'{round(b / scale, 2)} – {round(e / scale, 2)} {scaling}', color=text_color)
             corner_labels = [("A", (0.00, -0.01), (-0.05, -0.05), "right", "top"),  # bottom-left
                              ("C", (0.00, 0.99), (-0.05, +0.05), "right", "bottom"),  # top-left
                              ("T", (1.00, -0.01), (+0.05, -0.05), "left", "top"),  # bottom-right
@@ -3677,7 +3738,7 @@ class App(ctk.CTk):
             img1 = Image.fromarray(img_uint8)
             ax1.imshow(img1, cmap="gray", origin="upper")
             ax1.tick_params(left=False, right=False, labelleft=False, labelbottom=False, bottom=False)
-            ax1.set_title(f'Sequence 1\n{round(b1 / scale_1, 2)} - {round(e1 / scale_1, 2)} {scaling_1}', color=text_color)
+            ax1.set_title(f'Sequence 1\n{round(b1 / scale_1, 2)} – {round(e1 / scale_1, 2)} {scaling_1}', color=text_color)
 
             import matplotlib.colors as mcolors
             norm = mcolors.TwoSlopeNorm(vmin=-100, vcenter=0, vmax=100)
@@ -3696,7 +3757,7 @@ class App(ctk.CTk):
             img2 = Image.fromarray(img_uint8)
             ax3.imshow(img2, cmap="gray", origin="upper")
             ax3.tick_params(left=False, right=False, labelleft=False, labelbottom=False, bottom=False)
-            ax3.set_title(f'Sequence 2\n{round(b2 / scale_2, 2)} - {round(e2 / scale_2, 2)} {scaling_2}', color=text_color)
+            ax3.set_title(f'Sequence 2\n{round(b2 / scale_2, 2)} – {round(e2 / scale_2, 2)} {scaling_2}', color=text_color)
 
             # --- add color panel ---
             fig.subplots_adjust(bottom=0.2)  # Adjust the bottom margin
@@ -3731,7 +3792,7 @@ class App(ctk.CTk):
             img1 = Image.fromarray(img_uint8)
             ax1.imshow(img1, cmap="gray", origin="upper")
             ax1.tick_params(left=False, right=False, labelleft=False, labelbottom=False, bottom=False)
-            ax1.set_title(f'Reference\n{round(b1 / scale_1, 2)} - {round(e1 / scale_1, 2)} {scaling_1}', color=text_color)
+            ax1.set_title(f'Representative Segment\n{round(b1 / scale_1, 2)} – {round(e1 / scale_1, 2)} {scaling_1}', color=text_color)
 
             # img2 = CGR.array2img(fcgrs[index]["fcgr"], bits=8, resolution=RESOLUTION_DICT[self.k_var.get()])
             # img2 = Image.fromarray(img2)
@@ -3743,7 +3804,7 @@ class App(ctk.CTk):
             img2 = Image.fromarray(img_uint8)
             ax3.imshow(img2, cmap="gray", origin="upper")
             ax3.tick_params(left=False, right=False, labelleft=False, labelbottom=False, bottom=False)
-            ax3.set_title(f'Segment\n{round(b2 / scale_2, 2)} - {round(e2 / scale_2, 2)} {scaling_2}', color=text_color)
+            ax3.set_title(f'Selected Segment\n{round(b2 / scale_2, 2)} – {round(e2 / scale_2, 2)} {scaling_2}', color=text_color)
 
             # --- add distance text below both panels ---
             fig.subplots_adjust(bottom=0.12)  # make room for the text
@@ -4139,24 +4200,25 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
         # We have different tabviews
         tabview = ctk.CTkTabview(self, width=w - 20, height=h - 20)
         tabview.pack(padx=10, pady=10, fill="both", expand=True)
-        tab_names = ["Entropy", "2-mers", "3-mers", "k-mers"]
+        tab_names = [# "Entropy",  # Entropy tab commented out
+                     "2-mers", "3-mers", "k-mers"]
         for name in tab_names:
             tabview.add(name)
 
         # ------------------------- state variables -------------------------
-        # Entropy tab variables
-        self.t1_frame = None
-        self.t1_fig = None
-        self.t1_canvas = None
-        self.t1_save_btn = None
-        self.t1_placeholder_label = None
-        self.t1_k_var = ctk.IntVar(value=6)
-        self.t1_r_var = ctk.DoubleVar(value=1.0)
-        self.t1_r_value_label = None
-        self.t1_last_valid_seq_len = None
-        self.t1_seq_len = ctk.StringVar(value="500,000")
-        self.t1_seq_len_real = None
-        self.t1_min_len_label = None
+        # # Entropy tab variables (commented out)
+        # self.t1_frame = None
+        # self.t1_fig = None
+        # self.t1_canvas = None
+        # self.t1_save_btn = None
+        # self.t1_placeholder_label = None
+        # self.t1_k_var = ctk.IntVar(value=6)
+        # self.t1_r_var = ctk.DoubleVar(value=1.0)
+        # self.t1_r_value_label = None
+        # self.t1_last_valid_seq_len = None
+        # self.t1_seq_len = ctk.StringVar(value="500,000")
+        # self.t1_seq_len_real = None
+        # self.t1_min_len_label = None
 
         # 2mer tab variables
         self.t2_frame = None
@@ -4208,10 +4270,16 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
         self.t3_min_len_label = None
 
         # ------------------------- Build each tab once (state persists when switching tabs) -------------------------
-        self._build_entropy_tab(tabview.tab(tab_names[0]))
-        self._build_2mer_tab(tabview.tab(tab_names[1]))
-        self._build_3mer_tab(tabview.tab(tab_names[2]))
-        self._build_kmer_tab(tabview.tab(tab_names[3]))
+        # self._build_entropy_tab(tabview.tab(tab_names[0]))  # Entropy tab commented out
+        self._build_2mer_tab(tabview.tab(tab_names[0]))
+        self._build_3mer_tab(tabview.tab(tab_names[1]))
+        self._build_kmer_tab(tabview.tab(tab_names[2]))
+
+        # # Defer pre-render of non-default tabs until after the window is shown,
+        # # so switching to them later is instant rather than slow.
+        # self._prerender_tab_names = tab_names
+        # self._prerender_tabview = tabview
+        # self.after(200, self._prerender_tabs)
 
         if init_seq:
             self._init_sliders_from_seq(init_seq)
@@ -4269,105 +4337,6 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
             self.title(f"Generate Synthetic Sequence  —  {text}")
         else:
             self.title("Generate Synthetic Sequence")
-
-    # ------------------------------------------------------------------
-    # Tab 1: Entropy
-    # ------------------------------------------------------------------
-    def _build_entropy_tab(self, tab):
-        tab.grid_rowconfigure(0, weight=50)
-        tab.grid_rowconfigure(1, weight=1)
-        tab.grid_columnconfigure(0, weight=2)
-        tab.grid_columnconfigure(1, weight=1)
-        tab.grid_propagate(False)
-
-        config_frame = ctk.CTkFrame(tab, corner_radius=8, border_width=1, border_color=COLORS["BORDER_COLOR"])
-        config_frame.grid(row=0, column=0, rowspan=2, padx=(5, 5), pady=(5, 5), sticky="nsew")
-        config_frame.grid_columnconfigure(0, weight=1)
-        config_frame.grid_columnconfigure(1, weight=1)
-        config_frame.grid_columnconfigure(2, weight=1)
-        config_frame.grid_propagate(False)
-
-        # k-mer size
-        ctk.CTkLabel(config_frame, text="k-mer:").grid(row=0, column=0, sticky="w", padx=10, pady=(10, 0))
-        (ctk.CTkComboBox(config_frame, values=KMERS_SYNTH, state="readonly", variable=self.t1_k_var, width=80,
-                         command=lambda v: self.t1_min_len_label.configure(
-                             text=f"{self._min_seq_length(int(v)):,}") if self.t1_min_len_label else None)
-         .grid(row=0, column=1, sticky="w", padx=(0, 10), pady=(10, 0)))
-
-        # sequence length
-        ctk.CTkLabel(config_frame, text="Sequence length:").grid(row=1, column=0, sticky="w", padx=10, pady=(10, 0))
-        segment_entry = ctk.CTkEntry(config_frame, textvariable=self.t1_seq_len)
-        segment_entry.grid(row=1, column=1, padx=(0, 10), pady=(10, 0), sticky="ew")
-        segment_entry.bind('<FocusOut>', self._sequence_length_change)
-        segment_entry.bind('<Key-Return>', self._sequence_length_change)
-        (ctk.CTkLabel(config_frame, text="Length after generate:", text_color=COLORS["TEXT_DISABLE_COLOR"],
-                      font=('Cambria', 10)).grid(row=2, column=0, sticky="w", padx=10, pady=(0, 0)))
-        if self.t1_seq_len_real is not None and self.t1_seq_len_real.winfo_exists():
-            text = self.t1_seq_len_real.cget("text")
-        else:
-            text = ""
-        self.t1_seq_len_real = ctk.CTkLabel(config_frame, text=text, font=('Cambria', 10),
-                                            text_color=COLORS["TEXT_DISABLE_COLOR"], anchor="w")
-        self.t1_seq_len_real.grid(row=2, column=1, sticky="ew", padx=(5, 5), pady=(0, 0))
-        self.t1_seq_len_real.grid_propagate(False)
-        (ctk.CTkLabel(config_frame, text="Min length (ε=1%):", text_color=COLORS["TEXT_DISABLE_COLOR"],
-                      font=('Cambria', 10)).grid(row=3, column=0, sticky="w", padx=5, pady=(0, 0)))
-        self.t1_min_len_label = ctk.CTkLabel(config_frame,
-                                             text=f"{self._min_seq_length(self.t1_k_var.get()):,}",
-                                             font=('Cambria', 10), text_color=COLORS["TEXT_DISABLE_COLOR"],
-                                             anchor="w")
-        self.t1_min_len_label.grid(row=3, column=1, sticky="ew", padx=(5, 5), pady=(0, 0))
-        self.t1_min_len_label.grid_propagate(False)
-
-        # entropy scaling factor
-        (ctk.CTkLabel(config_frame, text="Entropy scaling factor:")
-         .grid(row=4, column=0, sticky="w", padx=10, pady=(10, 0)))
-        (ctk.CTkSlider(config_frame, from_=0.25, to=1.0, variable=self.t1_r_var, width=150)
-         .grid(row=4, column=1, padx=(0, 5), pady=(10, 0), sticky="ew"))
-        self.t1_r_value_label = ctk.CTkLabel(config_frame, text=f"{self.t1_r_var.get():.2f}", width=60)
-        self.t1_r_value_label.grid(row=4, column=2, padx=(0, 10), pady=(10, 0), sticky="w")
-        self.t1_r_var.trace_add("write", self.t1_update_r_label)
-
-        # Generate button
-        (ctk.CTkButton(config_frame, text="Generate", command=lambda: self.generate_sequence("t1"))
-         .grid(row=5, column=0, columnspan=3, padx=10, pady=(10, 10)))
-
-        # ------------------------- Right panel -------------------------
-        self.t1_frame = ctk.CTkFrame(tab, corner_radius=8, border_width=1, border_color=COLORS["BORDER_COLOR"],
-                                     fg_color="white")
-        self.t1_frame.grid(row=0, column=1, padx=5, pady=5, sticky="nsew")
-        self.t1_frame.grid_columnconfigure(0, weight=1)
-        self.t1_frame.grid_rowconfigure(0, weight=1)
-        self.t1_frame.grid_propagate(False)
-
-        self.t1_placeholder_label = ctk.CTkLabel(master=self.t1_frame, text="Plot Area", text_color=COLORS["TEXT_DISABLE_COLOR"])
-        self.t1_placeholder_label.place(relx=0.5, rely=0.01, anchor="n")
-
-        if getattr(self, "t1_fig", None) is not None:
-            self.t1_canvas = FigureCanvasTkAgg(self.t1_fig, master=self.t1_frame)
-            widget = self.t1_canvas.get_tk_widget()
-            widget.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
-            self.t1_canvas.draw()
-
-            if getattr(self, "t1_save_btn", None) is not None and self.t1_save_btn.winfo_exists():
-                try:
-                    self.t1_save_btn.destroy()
-                except Exception:
-                    pass
-            self.t1_save_btn = ctk.CTkButton(master=self.t1_frame, text="💾", width=30, height=30,
-                                             fg_color=COLORS["BORDER_COLOR"], hover_color=COLORS["FRAME_HOVER_COLOR"],
-                                             command=partial(self._save_figure, "t1_fig"))
-            self.t1_save_btn.place(relx=0.01, rely=0.99, anchor="sw", x=0)
-
-        # Cancel / Save
-        btn_row = ctk.CTkFrame(tab, fg_color="transparent")
-        btn_row.grid(row=1, column=1, padx=5, pady=5)
-        (ctk.CTkButton(btn_row, text="Cancel", command=self.cancel_sequence, fg_color="gray40", hover_color="gray30")
-         .pack(side="left", padx=(0, 5)))
-        ctk.CTkButton(btn_row, text="Save Sequence", command=lambda: self.save_sequence("t1")).pack(side="left")
-
-    def t1_update_r_label(self, *args):
-        self.t1_r_value_label.configure(text=f"{self.t1_r_var.get():.2f}")
 
     # ------------------------------------------------------------------
     # Tab 2: 2-mers
@@ -4534,19 +4503,26 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
         scroll_area.grid_columnconfigure(0, weight=1)
         scroll_area.grid_columnconfigure(1, weight=0)
 
-        try:
-            canvas_bg = config_outer._apply_appearance_mode(config_outer.cget("fg_color"))
-        except Exception:
-            canvas_bg = "#2b2b2b"
+        def _canvas_bg():
+            try:
+                return config_outer._apply_appearance_mode(config_outer.cget("fg_color"))
+            except Exception:
+                return "#dbdbdb" if ctk.get_appearance_mode() == "Light" else "#2b2b2b"
 
-        scroll_canvas = tkinter.Canvas(scroll_area, bd=0, highlightthickness=0, bg=canvas_bg)
+        scroll_canvas = tkinter.Canvas(scroll_area, bd=0, highlightthickness=0, bg=_canvas_bg())
         scrollbar = ctk.CTkScrollbar(scroll_area, orientation="vertical", command=scroll_canvas.yview)
         scroll_canvas.configure(yscrollcommand=scrollbar.set)
         scroll_canvas.grid(row=0, column=0, sticky="nsew")
         scrollbar.grid(row=0, column=1, sticky="ns")
 
+        # Keep canvas bg in sync with appearance mode changes
+        def _sync_canvas_bg(_mode=None):
+            scroll_canvas.configure(bg=_canvas_bg())
+        ctk.AppearanceModeTracker.add(_sync_canvas_bg, scroll_canvas)
+
         # Inner content frame placed as a canvas window
-        scroll_frame = ctk.CTkFrame(scroll_canvas, fg_color="transparent", corner_radius=0)
+        frame_color = config_outer.cget("fg_color")
+        scroll_frame = ctk.CTkFrame(scroll_canvas, fg_color=frame_color, corner_radius=0)
         window_id = scroll_canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
         scroll_frame.bind("<Configure>",
                           lambda e: scroll_canvas.configure(scrollregion=scroll_canvas.bbox("all")))
@@ -4920,9 +4896,7 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
     # General functions for all tabs
     # ------------------------------------------------------------------
     def _sequence_length_change(self, tab, *args):
-        if tab == "t1":
-            sequence = self.t1_seq_len
-        elif tab == "t2":
+        if tab == "t2":
             sequence = self.t2_seq_len
         elif tab == "t3":
             sequence = self.t3_seq_len
@@ -4951,16 +4925,7 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
         return math.ceil(((2 - eps) * (k - 1) * 4 ** (k - 1)) / eps + k - 1) + 1
 
     def generate_sequence(self, frame_num):
-        if frame_num == "t1":
-            k = self.t1_k_var.get()
-            seq_len = int(self.t1_seq_len.get().replace(",", "").strip())
-            r = self.t1_r_var.get()
-            self.t1_generated_sequence, _, _ = generate_dna_sequence(k, seq_len, target_entropy=r * (2 * k))
-            sequence = self.t1_generated_sequence
-            # Fix sequence length in the input box
-            self.t1_seq_len_real.configure(text=f"{len(self.t1_generated_sequence):,}")
-            kmer_counts_dict = {'diff_message': "", 'adjust_message': ""}
-        elif frame_num == "t2":
+        if frame_num == "t2":
             k = 2
             seq_len = int(self.t2_seq_len.get().replace(",", "").strip())
             slider_values = [self.k_var_dict[kmer].get() for kmer in self.t2_kmers]
@@ -5167,10 +5132,7 @@ class GenerateSyntheticSequence(ctk.CTkToplevel):
         self.withdraw()
 
     def save_sequence(self, tab):
-        if tab == "t1":
-            seq = getattr(self, "t1_generated_sequence", "")
-            k = self.t1_k_var.get()
-        elif tab == "t2":
+        if tab == "t2":
             seq = getattr(self, "t2_generated_sequence", "")
             k = 2
         elif tab == "t3":

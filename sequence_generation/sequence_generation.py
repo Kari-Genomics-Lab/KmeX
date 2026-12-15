@@ -1,6 +1,6 @@
 import itertools
 import random
-from collections import defaultdict, Counter, deque
+from collections import defaultdict, deque
 
 import numpy as np
 
@@ -140,81 +140,213 @@ def build_de_bruijn_graph(kmer_counts):
     return graph
 
 
-def compute_vertex_imbalances(graph):
+# ===================================
+# Fix 2 helpers: SCC detection and BFS path
+# ===================================
+def _find_sccs(graph):
     """
-    Compute imbalance δ(v) = outdeg(v) - indeg(v) for each vertex.
+    Find strongly connected components using Kosaraju's algorithm (iterative).
+    Only considers non-isolated vertices (those with at least one outgoing edge).
+    Returns a list of SCCs, each SCC a set of vertex labels.
     """
-    imbalance = defaultdict(int)
+    active = set(graph.keys())  # vertices with outgoing edges
+
+    # Build reverse graph
+    reverse_graph = defaultdict(list)
     for v in graph:
-        imbalance[v] += len(graph[v])
         for u in graph[v]:
-            imbalance[u] -= 1
-    return imbalance
+            reverse_graph[u].append(v)
+            active.add(u)
+    active = {v for v in active if graph.get(v)}  # keep only non-isolated
+
+    # Pass 1: DFS on forward graph, record finish order
+    visited = set()
+    finish_order = []
+    for start in active:
+        if start in visited:
+            continue
+        stack = [(start, iter(graph.get(start, [])))]
+        visited.add(start)
+        while stack:
+            node, children = stack[-1]
+            try:
+                child = next(children)
+                if child not in visited:
+                    visited.add(child)
+                    stack.append((child, iter(graph.get(child, []))))
+            except StopIteration:
+                finish_order.append(node)
+                stack.pop()
+
+    # Pass 2: DFS on reverse graph in reverse finish order
+    visited2 = set()
+    sccs = []
+    for start in reversed(finish_order):
+        if start in visited2 or start not in active:
+            continue
+        component = set()
+        stack = [start]
+        visited2.add(start)
+        while stack:
+            node = stack.pop()
+            component.add(node)
+            for nb in reverse_graph.get(node, []):
+                if nb not in visited2:
+                    visited2.add(nb)
+                    stack.append(nb)
+        sccs.append(component)
+
+    return sccs
 
 
-def balance_graph(graph):
+def _bfs_path_debruijn(src, dst):
     """
-    Balance the de Bruijn graph by adding artificial edges.
+    BFS shortest path from src to dst in the *complete* De Bruijn graph on Σ^{k-1}.
+    Returns the ordered list of k-mer strings labelling the path edges.
+    The complete De Bruijn graph on Σ^{k-1} is strongly connected for k ≥ 2,
+    so this always succeeds.
     """
-    imbalance = compute_vertex_imbalances(graph)
-    surplus = {v: imbalance[v] for v in imbalance if imbalance[v] > 0}
-    deficit = {v: -imbalance[v] for v in imbalance if imbalance[v] < 0}
-    for v in set(list(surplus.keys()) + list(deficit.keys())):
-        if v not in graph:
-            graph[v] = []
-    n_art = 0
-    while deficit and surplus:
-        u = next(iter(deficit))
-        v = next(iter(surplus))
-        d = min(deficit[u], surplus[v])
-        graph[u].extend([v] * d)
-        n_art += d
-        deficit[u] -= d
-        surplus[v] -= d
-        if deficit[u] == 0:
-            del deficit[u]
-        if surplus[v] == 0:
-            del surplus[v]
-    return graph, n_art
+    if src == dst:
+        return []
+    queue = deque([(src, [])])
+    visited = {src}
+    while queue:
+        node, path = queue.popleft()
+        for a in 'ACGT':
+            nxt = node[1:] + a  # successor (k-1)-mer
+            edge = node + a  # k-mer labelling this edge
+            new_path = path + [edge]
+            if nxt == dst:
+                return new_path
+            if nxt not in visited:
+                visited.add(nxt)
+                queue.append((nxt, new_path))
+    return []  # never reached for k ≥ 2
 
 
-def find_eulerian_path(graph):
-    """Find an Eulerian path in the de Bruijn graph."""
+def _add_path_to_graph(graph, path_kmers):
+    """Add the edges of a k-mer path to the multigraph."""
+    for kmer in path_kmers:
+        prefix, suffix = kmer[:-1], kmer[1:]
+        if prefix not in graph:
+            graph[prefix] = []
+        graph[prefix].append(suffix)
+
+
+# ===================================
+# Fix 1 + Fix 2: balance then connectivity
+# ===================================
+def fix_balance_and_connectivity(graph):
+    """
+    Make the De Bruijn multigraph suitable for an Eulerian circuit by:
+
+    Fix 1 — Exact marginal balance (Theorem 4.4 precondition):
+        Every vertex must have equal in-degree and out-degree.
+        Any post-rounding imbalance δ(v) = out(v) − in(v) is corrected by
+        adding a BFS path in the *complete* De Bruijn graph from each deficit
+        vertex (δ < 0) to a paired surplus vertex (δ > 0).  Each such path
+        adds one out-edge to the deficit vertex and one in-edge to the surplus
+        vertex; all internal vertices remain balanced.
+
+    Fix 2 — Strong connectivity (Theorem 4.4 construction):
+        After balance is ensured, strongly connected components are detected
+        (Kosaraju).  A directed BFS path is added between each consecutive
+        pair of SCCs in a cyclic order C_1→C_2→…→C_t→C_1.  The cyclic
+        arrangement guarantees that every SCC representative gains exactly one
+        extra in-edge and one extra out-edge, preserving balance.
+        At most (t−1)·(k−1) ≤ (k−1)·4^{k−1} edges are added (B in the paper).
+
+    Returns (augmented_graph, n_added).
+    """
+    if not graph:
+        return graph, 0
+
+    # Ensure every neighbour vertex exists as a key so degree counts are complete
+    for v in list(graph.keys()):
+        for u in graph[v]:
+            if u not in graph:
+                graph[u] = []
+
+    n_added = 0
+
+    # ---- Fix 1: balance ----
+    in_deg = defaultdict(int)
+    for v in graph:
+        for u in graph[v]:
+            in_deg[u] += 1
+
+    imbalance = {v: len(graph[v]) - in_deg.get(v, 0) for v in graph}
+    surplus = {v: d for v, d in imbalance.items() if d > 0}
+    deficit = {v: -d for v, d in imbalance.items() if d < 0}
+
+    surplus_iter = list(surplus.items())
+    deficit_iter = list(deficit.items())
+    si = di = 0
+
+    while si < len(surplus_iter) and di < len(deficit_iter):
+        sv, s_rem = surplus_iter[si]
+        dv, d_rem = deficit_iter[di]
+        steps = min(s_rem, d_rem)
+        for _ in range(steps):
+            # Path from deficit → surplus: adds out-edge to dv, in-edge to sv
+            path = _bfs_path_debruijn(dv, sv)
+            _add_path_to_graph(graph, path)
+            n_added += len(path)
+        surplus_iter[si] = (sv, s_rem - steps)
+        deficit_iter[di] = (dv, d_rem - steps)
+        if surplus_iter[si][1] == 0:
+            si += 1
+        if deficit_iter[di][1] == 0:
+            di += 1
+
+    # ---- Fix 2: strong connectivity ----
+    sccs = _find_sccs(graph)
+    t = len(sccs)
+    if t > 1:
+        for i in range(t):
+            v_src = next(iter(sccs[i]))
+            v_dst = next(iter(sccs[(i + 1) % t]))
+            if v_src == v_dst:
+                continue
+            path = _bfs_path_debruijn(v_src, v_dst)
+            _add_path_to_graph(graph, path)
+            n_added += len(path)
+
+    return graph, n_added
+
+
+# ===================================
+# Fix 4: Eulerian circuit
+# ===================================
+def find_eulerian_circuit(graph):
+    """
+    Find an Eulerian circuit in a balanced, strongly connected De Bruijn graph
+    using Hierholzer's algorithm.  Starting vertex is arbitrary (any node with
+    outgoing edges); the circuit returns to the start.
+
+    Preconditions (guaranteed by fix_balance_and_connectivity):
+      • every vertex has in-degree == out-degree
+      • the subgraph of non-isolated vertices is strongly connected
+    """
     if not graph:
         return []
 
-    # Find a starting node (preferably one with out-degree > in-degree)
-    in_deg = Counter()
-    out_deg = Counter()
-    for node in graph:
-        out_deg[node] = len(graph[node])
-        for neighbor in graph[node]:
-            in_deg[neighbor] += 1
-
-    start_node = None
-    for node in set(in_deg.keys()).union(out_deg.keys()):
-        if out_deg[node] > in_deg[node]:
-            start_node = node
-            break
-    if not start_node:
-        start_node = next(iter(graph))
-
+    start_node = next(iter(graph))
     path = []
     stack = [start_node]
     local_graph = {node: deque(neighbors) for node, neighbors in graph.items()}
 
     while stack:
         current = stack[-1]
-        if local_graph.get(current) and local_graph[current]:
-            next_node = local_graph[current].popleft()
-            stack.append(next_node)
+        if local_graph.get(current):
+            stack.append(local_graph[current].popleft())
         else:
             path.append(stack.pop())
     return path[::-1]
 
 
 def reconstruct_sequence(path):
-    """Reconstruct a sequence from an Eulerian path."""
+    """Reconstruct a sequence from an Eulerian circuit."""
     if not path:
         return ""
     sequence = path[0]
@@ -228,37 +360,69 @@ def reconstruct_sequence(path):
 # ===================================
 def generate_dna_sequence(k, L, p_input=None, target_entropy=None):
     """
-    Fast DNA sequence generation using entropy-based sampling and simple counting.
-    Suitable for web applications where speed is important.
-    
-    Args:
-        k: k-mer length
-        L: sequence length
-        p_input: optional input distribution (for slider mode)
-        target_entropy: optional target entropy for sampling
-    
-    Returns:
-        sequence: generated DNA sequence
-        kmer_counts: array of k-mer counts
-        p: k-mer probability distribution used
+    DNA sequence generation grounded in Theorem 4.4
+    (He, Kari, Millan Arias — "A Framework Linking CGR and k-mer Frequencies").
+
+    Pipeline
+    --------
+    1. Sample or accept a k-mer probability distribution p.
+    2. Convert p to integer k-mer counts satisfying approximate marginal
+       balance (determine_kmer_counts_balanced).
+    3. Build the De Bruijn multigraph G(c).
+    4. Fix 1 + Fix 2: add BFS paths to restore exact marginal balance and
+       strong connectivity (fix_balance_and_connectivity).
+    5. Fix 4: find an Eulerian circuit and reconstruct the DNA sequence.
+
+    Error bound (Theorem 4.4)
+    -------------------------
+    The L1 distance between the empirical k-mer distribution of the output
+    and the target θ = c / N satisfies
+
+        ‖θ_s − θ‖₁  ≤  ε_min  =  2B / (N + B)
+
+    where N = L − k + 1 and B ≤ (k − 1)·4^{k−1} is the number of edges
+    added for connectivity.  epsilon_min is returned inside kmer_counts.
+
+    Args
+    ----
+    k             : k-mer length
+    L             : desired sequence length
+    p_input       : optional input distribution (slider mode)
+    target_entropy: optional target entropy for sampling
+
+    Returns
+    -------
+    sequence   : generated DNA sequence (str)
+    kmer_counts: dict with keys 'counts', 'diff_message', 'adjust_message',
+                 'epsilon_min'
+    p          : k-mer probability distribution used (np.ndarray)
     """
     kmers = generate_kmers(k)
 
     if p_input is None:
-        # Use entropy-based sampling
         if target_entropy is None:
             target_entropy = (0.94 * k) * np.log(4) / np.log(2)
         p = sample_simplex_with_entropy(k, target_entropy=target_entropy)
     else:
-        # For slider mode: convert via softmax
         p_input = np.array(p_input)
         p = np.exp(p_input) / np.sum(np.exp(p_input))
 
-    # Use balanced counting for better quality
+    # Step 1: approximate balanced integer counts
     kmer_counts = determine_kmer_counts_balanced(p, kmers, L, k)
+
+    # Steps 3–5: build graph, fix balance + connectivity, find Eulerian circuit
     graph = build_de_bruijn_graph(kmer_counts['counts'])
-    balanced_graph, _ = balance_graph(graph)
-    eulerian_path = find_eulerian_path(balanced_graph)
-    sequence = reconstruct_sequence(eulerian_path)
+    graph, _ = fix_balance_and_connectivity(graph)
+    # Re-shuffle after augmentation so connectivity/balance edges are randomly
+    # interleaved with original edges, not always appended at the tail.
+    for node in graph:
+        random.shuffle(graph[node])
+    circuit = find_eulerian_circuit(graph)
+    sequence = reconstruct_sequence(circuit)
+
+    # Theorem 4.4 error bound
+    n_kmers = L - k + 1
+    b_max = (k - 1) * (4 ** (k - 1))
+    kmer_counts['epsilon_min'] = 2 * b_max / (n_kmers + b_max)
 
     return sequence, kmer_counts, p
