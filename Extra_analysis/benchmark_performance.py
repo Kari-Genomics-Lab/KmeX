@@ -1,13 +1,13 @@
 """
 Benchmark execution time and peak memory of the Representative Comparison analysis
-(cgr_diff.py, tab 3, aRepSeg branch) on a single chromosome.
+(kmex.py, tab 3, aRepSeg branch) on a single chromosome.
 
 Mirrors the GUI code path: the chromosome is compared against its own approximate
 representative (aRepSeg). The all-vs-all segment distance matrix used only for the MDS
 plot is NOT computed.
 
 Steps timed:
-  1. Sequence loading               (cgr_diff._read_fasta)
+  1. Sequence loading               (kmex._read_fasta)
   2. Representative selection       (aRepSeg: random candidates, N/compression filter,
                                      FCGR, pairwise DSSIM, IQR outlier removal)
   3. Segment comparison             (FCGR of every non-overlapping segment + distance to
@@ -53,7 +53,7 @@ def peak_rss_gb():
 
 
 def read_fasta(file_path):
-    # Identical to cgr_diff.App._read_fasta
+    # Identical to kmex.App._read_fasta
     sequence = ""
     record_count = 0
     file_name = "unknown"
@@ -71,7 +71,7 @@ def read_fasta(file_path):
 
 
 def arepseg(ref_seq, seg_size, n_samples, k, dist_m, log):
-    # Identical logic to the aRepSeg branch of cgr_diff.App.t3_run
+    # Identical logic to the aRepSeg branch of kmex.App.t3_run
     n_ref_segments = len(ref_seq) // seg_size
     random_seqs = []
     avgs = None

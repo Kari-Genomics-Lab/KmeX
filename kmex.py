@@ -193,7 +193,7 @@ class App(ctk.CTk):
         if not os.path.exists(self.temp_output_path):
             os.makedirs(self.temp_output_path)
 
-        self.title("CGR-Diff.py")
+        self.title("KmeX")
         screen_width = self.winfo_screenwidth()
         screen_height = self.winfo_screenheight()
         self.geometry(f"{int(screen_width)}x{int(screen_height)}")

@@ -1,8 +1,8 @@
 # KmeX
 
-This repository contains the code for the CGR-Diff software. To run the software, you can use the following command:
+This repository contains the code for the KmeX software. To run the software, you can use the following command:
 ```bash
-python cgr_diff.py
+python kmex.py
 ```
 
 

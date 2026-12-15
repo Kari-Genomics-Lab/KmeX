@@ -35,7 +35,7 @@ import pandas as pd
 from matplotlib import pyplot as plt
 from PIL import Image
 
-from cgr_diff import FCGRNormalizer
+from kmex import FCGRNormalizer
 from chaos_game_representation import CGR
 from chromosomes_holder import ChromosomesHolder
 
