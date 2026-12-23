@@ -31,7 +31,7 @@ except Exception:
 from scipy.stats import spearmanr
 from chaos_game_representation import CGR
 from distances.distance_metrics import get_dist
-from Ablations.apply_mutations import apply_signature_mutations
+from Extra_analysis.apply_mutations import apply_signature_mutations
 from sequence_generation.sequence_generation import generate_kmers, generate_dna_sequence
 from representative_selection import ChromosomeRepresentativeSelection
 from compress_dna import FastDNACompressor, compressed_size
@@ -207,7 +207,7 @@ class App(ctk.CTk):
         # tab names (used both by navbar and tabview)
         self.nav_buttons = {}
         self.theme_button = None
-        self.tab_names = ["FCGR Analysis", "FCGR Comparison", "Representative Comparison"]
+        self.tab_names = ["FCGR Analysis", "FCGR Comparison", "Comparison w. Representative"]
         self.active_tab = self.tab_names[0]
 
         # ------------------------- Application state variables -------------------------
@@ -510,7 +510,7 @@ class App(ctk.CTk):
             self._build_cgr_analysis(main)
         elif self.active_tab == "FCGR Comparison":
             self._build_cgr_comparator(main)
-        elif self.active_tab == "Representative Comparison":
+        elif self.active_tab == "Comparison w. Representative":
             self._build_common_reference(main)
         # elif self.active_tab == "Multispecies Comparator":
         #     self._build_multispecies_comparator(main)
@@ -1030,14 +1030,14 @@ class App(ctk.CTk):
         # Original sequence selection combobox and reference selection combobox
         # Sequence selection
         t3_seq_combobox = {}  # combobox dictionary for sequence and reference selection
-        (ctk.CTkLabel(seq_frame, text=f"Query: ", font=HEADER_FONT_BOLD)
+        (ctk.CTkLabel(seq_frame, text=f"Source\nSequence: ", font=HEADER_FONT_BOLD, anchor="w", justify="left")
          .grid(row=0, column=0, sticky="w", padx=(10, 0), pady=(10, 0)))
         t3_seq_combobox["1"] = ctk.CTkComboBox(seq_frame, values=self.file_names, state="readonly",
                                                variable=self.t3_ds['1'].seq_name,
                                                command=partial(self.t3_sequence_selection_event, "1"))
         t3_seq_combobox["1"].grid(row=0, column=1, sticky="ew", padx=(0, 10), pady=(10, 0))
 
-        (ctk.CTkLabel(seq_frame, text=f"Representative: ", font=HEADER_FONT_BOLD)
+        (ctk.CTkLabel(seq_frame, text=f"Representative\nfrom: ", font=HEADER_FONT_BOLD, anchor="w", justify="left")
          .grid(row=1, column=0, sticky="w", padx=(10, 0), pady=(30, 0)))
         t3_seq_combobox["2"] = ctk.CTkComboBox(seq_frame, values=self.file_names, state="readonly",
                                                variable=self.t3_ds['2'].seq_name,
@@ -1457,7 +1457,7 @@ class App(ctk.CTk):
                 # SELECTED STYLE
                 card.configure(fg_color=COLORS["BTN_COLOR"], corner_radius=0)
                 for child in card.winfo_children():
-                    child.configure(fg_color=COLORS["BTN_COLOR"], text_color=normal_text)
+                    child.configure(fg_color=COLORS["BTN_COLOR"], text_color=COLORS["TEXT_NORMAL_COLOR"])
 
                 selected_path = self.uploaded_files[index]
                 self._t1_last_seq = self._read_fasta(selected_path)[1]
@@ -3866,7 +3866,13 @@ class App(ctk.CTk):
                     index=None, panel_type="fcgr", D=None):
         # --- 1) Figure setup ---
         bg = self._resolve_ctk_color(frame.cget("fg_color"))
-        text_color = "white" if ctk.get_appearance_mode() == "Dark" else "#333333"
+        # Pick text color from the frame's luminance (same rule as _refresh_mpl_backgrounds),
+        # so panels with a fixed dark background keep white text in Light mode.
+        try:
+            r, g, b, *_ = to_rgba(bg)
+            text_color = "white" if (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.5 else "#333333"
+        except Exception:
+            text_color = "white" if ctk.get_appearance_mode() == "Dark" else "#333333"
 
         fig = getattr(self, fig_attr, None)
         if fig is None:
