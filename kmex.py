@@ -189,11 +189,12 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         # TODO: need to clear this at some point
-        self.temp_output_path = self._resource_path(".gui_temp_outputs")
+        self.temp_output_path = self._user_data_path(".gui_temp_outputs")
         if not os.path.exists(self.temp_output_path):
             os.makedirs(self.temp_output_path)
 
         self.title("KmeX")
+        self._set_window_icon()
         screen_width = self.winfo_screenwidth()
         screen_height = self.winfo_screenheight()
         self.geometry(f"{int(screen_width)}x{int(screen_height)}")
@@ -456,7 +457,7 @@ class App(ctk.CTk):
         nav.grid_columnconfigure(2, weight=0)
 
         # ---- logo ----
-        assets = os.path.join(os.path.dirname(__file__), "assets")
+        assets = self._resource_path("assets")
         logo_h = 40
 
         light_img = Image.open(os.path.join(assets, "kmex_logo_light.png")).convert("RGBA")
@@ -3563,9 +3564,36 @@ class App(ctk.CTk):
         if getattr(sys, 'frozen', False):  # If running as a bundled .app
             base_path = sys._MEIPASS
         else:
-            base_path = os.path.abspath(".")
+            base_path = os.path.dirname(os.path.abspath(__file__))
 
         return os.path.join(base_path, relative_path)
+
+    @staticmethod
+    def _user_data_path(relative_path):
+        """ Writable per-user location. In the packaged app the bundle itself is read-only,
+        so outputs go to the OS-specific application-data folder instead. """
+        if not getattr(sys, 'frozen', False):
+            return os.path.join(os.path.dirname(os.path.abspath(__file__)), relative_path)
+        if sys.platform == "darwin":
+            base = os.path.expanduser("~/Library/Application Support")
+        elif sys.platform == "win32":
+            base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        else:
+            base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        return os.path.join(base, "KmeX", relative_path)
+
+    def _set_window_icon(self):
+        """ Window / taskbar icon. On macOS the Dock icon comes from the .app bundle. """
+        try:
+            if sys.platform == "win32":
+                # iconbitmap also stops CustomTkinter from replacing it with its default icon
+                self.iconbitmap(self._resource_path(os.path.join("assets", "icons", "kmex.ico")))
+            elif sys.platform != "darwin":
+                icon = tkinter.PhotoImage(file=self._resource_path(os.path.join("assets", "icons", "kmex_256.png")))
+                self.iconphoto(True, icon)
+                self._icon_image = icon  # keep a reference so it is not garbage-collected
+        except Exception:
+            pass
 
     @staticmethod
     def _read_fasta(file_path):

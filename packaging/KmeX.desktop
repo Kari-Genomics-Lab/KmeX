@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KmeX
+Comment=K-mer / Chaos Game Representation analysis of DNA sequences
+# Edit the two paths below to where you extracted KmeX, then copy this file to
+# ~/.local/share/applications/ to get a menu entry.
+Exec=/opt/KmeX/KmeX
+Icon=/opt/KmeX/kmex.png
+Terminal=false
+Categories=Science;Biology;
