@@ -1363,6 +1363,12 @@ class App(ctk.CTk):
                 "Data/Maize/chromosomes/Maize-chr1.fna",
                 "Data/Lungfish/chromosomes/Lungfish-chr1.fa",
             ]
+            # Development convenience only: the packaged app ships without Data/, so start with an
+            # empty list there, and when running from source only preload files that actually exist.
+            if getattr(sys, 'frozen', False):
+                file_paths = []
+            else:
+                file_paths = [p for p in file_paths if os.path.isfile(p)]
         else:
             file_paths = filedialog.askopenfilenames(
                 title="Select FASTA files",
